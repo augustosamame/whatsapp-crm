@@ -1,0 +1,135 @@
+const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const path = require('path');
+const Database = require('./database');
+const MessageQueue = require('./message-queue');
+const APIServer = require('./api-server');
+const Scheduler = require('./scheduler');
+
+let mainWindow;
+let db;
+let messageQueue;
+let apiServer;
+let scheduler;
+
+function createWindow() {
+  mainWindow = new BrowserWindow({
+    width: 1600,
+    height: 1000,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      webviewTag: true
+    },
+    icon: path.join(__dirname, 'assets', 'icon.png')
+  });
+
+  mainWindow.loadFile('index.html');
+
+  // Open DevTools in development
+  if (process.env.NODE_ENV === 'development') {
+    mainWindow.webContents.openDevTools();
+  }
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+  });
+}
+
+async function initialize() {
+  // Initialize database
+  db = new Database();
+  await db.initialize();
+
+  // Initialize message queue
+  messageQueue = new MessageQueue(mainWindow, db);
+  messageQueue.start();
+
+  // Initialize API server
+  apiServer = new APIServer(messageQueue, db, mainWindow);
+  await apiServer.start();
+
+  // Initialize scheduler
+  scheduler = new Scheduler(messageQueue, db);
+  scheduler.start();
+
+  // Setup IPC handlers
+  setupIPCHandlers();
+}
+
+function setupIPCHandlers() {
+  // Handle messages from WhatsApp injection script
+  ipcMain.on('incoming-message', async (event, message) => {
+    await db.saveMessage({
+      ...message,
+      direction: 'incoming'
+    });
+
+    // Log what would be sent to backend CRM
+    console.log('Would send to backend CRM:', JSON.stringify(message, null, 2));
+
+    // Forward to backend CRM (disabled - configure your backend URL when ready)
+    // try {
+    //   await fetch('https://your-crm-backend.com/api/incoming-message', {
+    //     method: 'POST',
+    //     headers: { 'Content-Type': 'application/json' },
+    //     body: JSON.stringify(message)
+    //   });
+    // } catch (error) {
+    //   console.error('Failed to forward message to CRM:', error);
+    // }
+  });
+
+  // Handle contact changes
+  ipcMain.on('contact-changed', async (event, contactInfo) => {
+    console.log('Contact changed event received:', JSON.stringify(contactInfo, null, 2));
+    
+    mainWindow.webContents.send('update-crm-panel', contactInfo);
+
+    // Load CRM data for this contact
+    const crmData = await db.getCRMData(contactInfo.phoneNumber);
+    console.log('CRM data loaded for contact:', JSON.stringify({
+      phoneNumber: contactInfo.phoneNumber,
+      crmData: crmData
+    }, null, 2));
+    
+    mainWindow.webContents.send('crm-data-loaded', crmData);
+  });
+
+  // Save CRM data
+  ipcMain.on('save-crm-data', async (event, data) => {
+    await db.saveCRMData(data);
+    mainWindow.webContents.send('crm-data-saved', { success: true });
+  });
+
+  // Get conversation history
+  ipcMain.handle('get-conversation-history', async (event, phoneNumber) => {
+    return await db.getConversationHistory(phoneNumber);
+  });
+}
+
+app.whenReady().then(async () => {
+  await initialize();
+  createWindow();
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+});
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    if (apiServer) apiServer.stop();
+    if (scheduler) scheduler.stop();
+    if (db) db.close();
+    app.quit();
+  }
+});
+
+app.on('before-quit', () => {
+  if (apiServer) apiServer.stop();
+  if (scheduler) scheduler.stop();
+  if (db) db.close();
+});

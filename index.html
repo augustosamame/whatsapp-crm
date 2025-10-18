@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>WhatsApp CRM</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <!-- WhatsApp Web Container -->
+    <div class="whatsapp-container">
+      <webview
+        id="whatsapp-webview"
+        src="https://web.whatsapp.com"
+        preload="./whatsapp-inject.js"
+        partition="persist:whatsapp"
+        useragent="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36">
+      </webview>
+    </div>
+
+    <!-- CRM Panel -->
+    <div class="crm-panel" id="crm-panel">
+      <div class="crm-header">
+        <img src="assets/logo.png" alt="Company Logo" class="logo">
+        <h2>Customer CRM</h2>
+      </div>
+
+      <div class="crm-content" id="crm-content">
+        <div class="empty-state">
+          <p>Select a conversation to view CRM data</p>
+        </div>
+      </div>
+
+      <div class="crm-actions">
+        <button id="btn-save" class="btn btn-primary" disabled>Save Changes</button>
+        <button id="btn-refresh" class="btn btn-secondary">Refresh</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
