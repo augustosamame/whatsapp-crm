@@ -21,7 +21,7 @@ window.electronAPI.onMessage('crm-data-saved', (result) => {
   if (result.success) {
     isDirty = false;
     updateSaveButton();
-    showNotification('CRM data saved successfully');
+    showNotification('Datos guardados exitosamente');
   }
 });
 
@@ -30,48 +30,46 @@ function updateCRMUI(contact) {
 
   crmContent.innerHTML = `
     <div class="contact-info">
-      <h3>${contact.name || 'Unknown Contact'}</h3>
-      <p class="phone-number">${contact.phoneNumber || 'No phone number'}</p>
+      <h3>${contact.name || 'Contacto Desconocido'}</h3>
+      <p class="phone-number">${contact.phoneNumber || 'Sin número de teléfono'}</p>
 
-      <div class="form-group">
-        <label>Contact Name</label>
-        <input type="text" id="input-name" value="${contact.name || ''}" />
-      </div>
-
-      <div class="form-group">
-        <label>Company</label>
-        <input type="text" id="input-company" value="${crmData.company || ''}" />
-      </div>
-
-      <div class="form-group">
-        <label>Email</label>
-        <input type="email" id="input-email" value="${crmData.email || ''}" />
-      </div>
-
-      <div class="form-group">
-        <label>Notes</label>
-        <textarea id="input-notes">${crmData.notes || ''}</textarea>
-      </div>
-
-      <div class="form-group">
-        <label>Tags</label>
-        <div class="tags-container" id="tags-container">
-          ${renderTags(crmData.tags || [])}
+      <div class="collection-data">
+        <div class="data-line">
+          <strong>Datos de Cobranza:</strong> D000009265939
         </div>
-        <input type="text" id="input-tag" placeholder="Add tag and press Enter" />
+        <div class="data-line">
+          <strong>Saldo Total:</strong> 16384.69 | <strong>Saldo Mora:</strong> 1016.18 | <strong>Días mora:</strong> 0 | <strong>Día Venc:</strong> 15-Set
+        </div>
+        <div class="data-line">
+          <strong>Ult Acc:</strong> | <strong>Dist Dom:</strong> 1016.18 | <strong>Campaña:</strong> REPROGRAMACION - 556
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Notas</label>
+        <textarea id="input-notes">${crmData.notes || ''}</textarea>
       </div>
     </div>
 
+    <div class="case-actions">
+      <button class="case-btn case-btn-success" id="btn-close-with-agreement">
+        Cerrar Con Acuerdo
+      </button>
+      <button class="case-btn case-btn-danger" id="btn-close-without-agreement">
+        Cerrar Sin Acuerdo
+      </button>
+    </div>
+
     <div class="quick-replies">
-      <h4>Quick Replies</h4>
-      <button class="quick-reply-btn" data-message="Thanks for contacting us! How can we help you today?">
-        Greeting
+      <h4>Respuestas Rápidas</h4>
+      <button class="quick-reply-btn" data-message="¡Gracias por contactarnos! ¿Cómo podemos ayudarte hoy?">
+        Saludo
       </button>
-      <button class="quick-reply-btn" data-message="I'll get back to you with that information shortly.">
-        Follow-up
+      <button class="quick-reply-btn" data-message="Te responderé con esa información en breve.">
+        Seguimiento
       </button>
-      <button class="quick-reply-btn" data-message="Is there anything else I can help you with?">
-        Closing
+      <button class="quick-reply-btn" data-message="¿Hay algo más en lo que pueda ayudarte?">
+        Cierre
       </button>
     </div>
   `;
@@ -83,24 +81,11 @@ function updateCRMUI(contact) {
 function populateCRMForm(data) {
   if (!data) return;
 
-  const fields = ['name', 'company', 'email', 'notes'];
-  fields.forEach(field => {
-    const input = document.getElementById(`input-${field}`);
-    if (input && data[field]) {
-      input.value = data[field];
-    }
-  });
-}
-
-function renderTags(tags) {
-  if (!tags || tags.length === 0) return '';
-
-  return tags.map(tag => `
-    <span class="tag">
-      ${tag}
-      <span class="remove" onclick="removeTag('${tag}')">×</span>
-    </span>
-  `).join('');
+  // Populate notes field
+  const notesInput = document.getElementById('input-notes');
+  if (notesInput && data.notes) {
+    notesInput.value = data.notes;
+  }
 }
 
 function attachFormListeners() {
@@ -113,14 +98,19 @@ function attachFormListeners() {
     });
   });
 
-  // Tag input
-  const tagInput = document.getElementById('input-tag');
-  if (tagInput) {
-    tagInput.addEventListener('keypress', (e) => {
-      if (e.key === 'Enter' && tagInput.value.trim()) {
-        addTag(tagInput.value.trim());
-        tagInput.value = '';
-      }
+  // Case action buttons
+  const closeWithAgreementBtn = document.getElementById('btn-close-with-agreement');
+  const closeWithoutAgreementBtn = document.getElementById('btn-close-without-agreement');
+  
+  if (closeWithAgreementBtn) {
+    closeWithAgreementBtn.addEventListener('click', () => {
+      handleCloseCase('con_acuerdo');
+    });
+  }
+  
+  if (closeWithoutAgreementBtn) {
+    closeWithoutAgreementBtn.addEventListener('click', () => {
+      handleCloseCase('sin_acuerdo');
     });
   }
 
@@ -132,31 +122,6 @@ function attachFormListeners() {
       sendQuickReply(message);
     });
   });
-}
-
-function addTag(tag) {
-  if (!crmData.tags) crmData.tags = [];
-  if (!crmData.tags.includes(tag)) {
-    crmData.tags.push(tag);
-    isDirty = true;
-    updateSaveButton();
-
-    // Re-render tags
-    const tagsContainer = document.getElementById('tags-container');
-    tagsContainer.innerHTML = renderTags(crmData.tags);
-  }
-}
-
-function removeTag(tag) {
-  if (crmData.tags) {
-    crmData.tags = crmData.tags.filter(t => t !== tag);
-    isDirty = true;
-    updateSaveButton();
-
-    // Re-render tags
-    const tagsContainer = document.getElementById('tags-container');
-    tagsContainer.innerHTML = renderTags(crmData.tags);
-  }
 }
 
 function updateSaveButton() {
@@ -174,6 +139,24 @@ function sendQuickReply(message) {
   });
 }
 
+function handleCloseCase(caseType) {
+  if (!currentContact) return;
+
+  const caseTypeText = caseType === 'con_acuerdo' ? 'Con Acuerdo' : 'Sin Acuerdo';
+  
+  // Save case closure data
+  const data = {
+    phoneNumber: currentContact.phoneNumber,
+    contactName: currentContact.name,
+    notes: document.getElementById('input-notes')?.value,
+    caseStatus: caseType,
+    closedAt: new Date().toISOString()
+  };
+
+  window.electronAPI.sendMessage('save-crm-data', data);
+  showNotification(`Caso cerrado: ${caseTypeText}`);
+}
+
 // Save button handler
 document.addEventListener('DOMContentLoaded', () => {
   const saveBtn = document.getElementById('btn-save');
@@ -184,11 +167,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const data = {
       phoneNumber: currentContact.phoneNumber,
-      contactName: document.getElementById('input-name')?.value,
-      company: document.getElementById('input-company')?.value,
-      email: document.getElementById('input-email')?.value,
-      notes: document.getElementById('input-notes')?.value,
-      tags: crmData.tags || []
+      contactName: currentContact.name,
+      notes: document.getElementById('input-notes')?.value
     };
 
     window.electronAPI.sendMessage('save-crm-data', data);

@@ -2,13 +2,11 @@
 // It has access to the WhatsApp DOM and can interact with it
 
 const { ipcRenderer } = require('electron');
-const MediaExtractor = require('./media-extraction');
 
 class WhatsAppCRMIntegration {
   constructor() {
     this.currentContact = null;
     this.processedMessages = new Set(); // Track processed message IDs to avoid duplicates
-    this.mediaExtractor = new MediaExtractor();
 
     // Initialize async operations
     this.init();
@@ -257,14 +255,29 @@ class WhatsAppCRMIntegration {
       let timestamp = Date.now();
       let humanTime = new Date(timestamp).toLocaleString();
       let timeOnly = null;
+      let timeFound = false;
 
       // Strategy 1: Look for time span by class
-      let timeElement = messageElement.querySelector('span[class*="time"]') ||
-                       messageElement.querySelector('.copyable-text[data-pre-plain-text]');
+      let timeElement = messageElement.querySelector('span[class*="time"]');
 
-      // Strategy 2: Look for data attributes
-      if (!timeElement) {
-        const copyableText = messageElement.querySelector('.copyable-text');
+      if (timeElement) {
+        const timeText = timeElement.textContent || '';
+        if (timeText && timeText.match(/\d{1,2}:\d{2}/)) {
+          timeOnly = timeText;
+          if (messageDate) {
+            humanTime = `${timeText}, ${messageDate}`;
+            timestamp = this.parseWhatsAppTime(humanTime);
+          } else {
+            timestamp = this.parseWhatsAppTime(timeText);
+            humanTime = timeText;
+          }
+          timeFound = true;
+        }
+      }
+
+      // Strategy 2: Look for data-pre-plain-text attribute
+      if (!timeFound) {
+        const copyableText = messageElement.querySelector('.copyable-text[data-pre-plain-text]');
         if (copyableText) {
           const prePlainText = copyableText.getAttribute('data-pre-plain-text');
           if (prePlainText) {
@@ -273,28 +286,53 @@ class WhatsAppCRMIntegration {
             if (timeMatch) {
               humanTime = timeMatch[1];
               timestamp = this.parseWhatsAppTime(humanTime);
+              timeFound = true;
             }
           }
         }
       }
 
-      // Strategy 3: Look in message metadata
-      if (!timeElement) {
-        timeElement = messageElement.querySelector('[data-testid="msg-meta"]') ||
-                     messageElement.querySelector('span[aria-label]');
+      // Strategy 3: Look in message footer/metadata
+      if (!timeFound) {
+        const metaElement = messageElement.querySelector('[data-testid="msg-meta"]');
+        if (metaElement) {
+          // Look for any span with time pattern inside meta
+          const spans = metaElement.querySelectorAll('span');
+          for (const span of spans) {
+            const text = span.textContent || '';
+            if (text.match(/\d{1,2}:\d{2}/)) {
+              timeOnly = text;
+              if (messageDate) {
+                humanTime = `${text}, ${messageDate}`;
+                timestamp = this.parseWhatsAppTime(humanTime);
+              } else {
+                timestamp = this.parseWhatsAppTime(text);
+                humanTime = text;
+              }
+              timeFound = true;
+              break;
+            }
+          }
+        }
       }
 
-      if (timeElement && !humanTime.includes('/')) {
-        const timeText = timeElement.textContent || timeElement.getAttribute('aria-label') || '';
-        if (timeText) {
-          timeOnly = timeText;
-          // Combine date pill with time if available
-          if (messageDate) {
-            humanTime = `${timeText}, ${messageDate}`;
-            timestamp = this.parseWhatsAppTime(humanTime);
-          } else {
-            timestamp = this.parseWhatsAppTime(timeText);
-            humanTime = timeText;
+      // Strategy 4: Search all spans in message for time pattern
+      if (!timeFound) {
+        const allSpans = messageElement.querySelectorAll('span');
+        for (const span of allSpans) {
+          const text = span.textContent || '';
+          // Match time pattern like "12:04 AM" or "12:17 AM"
+          if (text.match(/^\d{1,2}:\d{2}\s*(AM|PM)?$/i)) {
+            timeOnly = text;
+            if (messageDate) {
+              humanTime = `${text}, ${messageDate}`;
+              timestamp = this.parseWhatsAppTime(humanTime);
+            } else {
+              timestamp = this.parseWhatsAppTime(text);
+              humanTime = text;
+            }
+            timeFound = true;
+            break;
           }
         }
       }
@@ -304,10 +342,10 @@ class WhatsAppCRMIntegration {
       const text = textElement?.textContent?.trim() || null;
 
       // Extract images
-      const images = this.mediaExtractor.extractImages(messageElement);
+      const images = this.extractImages(messageElement);
 
       // Extract audio
-      const audioData = await this.mediaExtractor.extractAudio(messageElement);
+      const audioData = await this.extractAudio(messageElement);
 
       // Extract other media types
       const hasVideo = messageElement.querySelector('video') !== null;
@@ -538,6 +576,94 @@ class WhatsAppCRMIntegration {
 
   sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  // ============================================================================
+  // MEDIA EXTRACTION METHODS
+  // ============================================================================
+
+  extractImages(messageElement) {
+    const images = [];
+    const imgElements = messageElement.querySelectorAll('img[src]');
+
+    imgElements.forEach((img, index) => {
+      // Skip emoji images and small icons (like profile pictures)
+      if (img.classList.contains('emoji') ||
+          img.classList.contains('icon') ||
+          img.width < 100 ||
+          img.height < 100) {
+        return;
+      }
+
+      try {
+        // Create a canvas to convert image to base64
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+
+        canvas.width = img.naturalWidth || img.width;
+        canvas.height = img.naturalHeight || img.height;
+
+        ctx.drawImage(img, 0, 0);
+
+        // Get base64 data
+        const base64 = canvas.toDataURL('image/jpeg', 0.8);
+
+        images.push({
+          index,
+          base64,
+          width: canvas.width,
+          height: canvas.height,
+          originalSrc: img.src
+        });
+      } catch (error) {
+        // If canvas conversion fails (CORS), just store the URL
+        images.push({
+          index,
+          base64: null,
+          error: 'Could not convert to base64 (CORS)',
+          originalSrc: img.src,
+          width: img.width,
+          height: img.height
+        });
+      }
+    });
+
+    return images;
+  }
+
+  async extractAudio(messageElement) {
+    // Check for audio elements - look for multiple indicators
+    const audioPlayButton = messageElement.querySelector('[data-testid="audio-play"]') ||
+                           messageElement.querySelector('[data-icon="audio-play"]') ||
+                           messageElement.querySelector('[data-icon="audio-download"]') ||
+                           messageElement.querySelector('button[aria-label*="Play"]');
+
+    const pauseButton = messageElement.querySelector('[data-testid="audio-pause"]') ||
+                       messageElement.querySelector('[data-icon="audio-pause"]');
+
+    const audioContainer = messageElement.querySelector('[data-testid="audio-msg-container"]') ||
+                          messageElement.querySelector('div[role="button"][aria-label*="audio"]');
+
+    // If no audio indicators found, return null
+    if (!audioPlayButton && !pauseButton && !audioContainer) {
+      return null;
+    }
+
+    // Extract audio metadata (duration)
+    const durationElement = messageElement.querySelector('[data-testid="audio-duration"]') ||
+                           messageElement.querySelector('span[class*="duration"]') ||
+                           messageElement.querySelector('span[aria-label*="duration"]');
+    const duration = durationElement?.textContent || null;
+
+    // Audio exists but cannot be extracted (WhatsApp uses encrypted media)
+    return {
+      duration,
+      src: null,
+      type: 'audio/ogg',
+      base64: null,
+      downloaded: false,
+      note: 'Audio extraction not currently supported'
+    };
   }
 }
 
