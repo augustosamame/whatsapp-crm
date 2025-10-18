@@ -31,6 +31,13 @@ function createWindow() {
     mainWindow.webContents.openDevTools();
   }
 
+  // Listen for webview console messages
+  mainWindow.webContents.on('did-attach-webview', (event, webContents) => {
+    webContents.on('console-message', (event, level, message, line, sourceId) => {
+      console.log(`[WhatsApp WebView] ${message}`);
+    });
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -65,8 +72,15 @@ function setupIPCHandlers() {
       direction: 'incoming'
     });
 
-    // Log what would be sent to backend CRM
-    console.log('Would send to backend CRM:', JSON.stringify(message, null, 2));
+    // Log what would be sent to backend CRM (with truncated images for readability)
+    const logMessage = { ...message };
+    if (logMessage.images && logMessage.images.length > 0) {
+      logMessage.images = logMessage.images.map(img => ({
+        ...img,
+        base64: img.base64 ? img.base64.substring(0, 50) + '... [truncated]' : null
+      }));
+    }
+    console.log('Would send to backend CRM:', JSON.stringify(logMessage, null, 2));
 
     // Forward to backend CRM (disabled - configure your backend URL when ready)
     // try {

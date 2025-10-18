@@ -1,4 +1,7 @@
 {
+  "additionalDirectories": [
+    "../wawebplus"
+  ],
   "hooks": {
     "Stop": [
       {
