@@ -36,6 +36,94 @@ function createWindow() {
     webContents.on('console-message', (event, level, message, line, sourceId) => {
       console.log(`[WhatsApp WebView] ${message}`);
     });
+
+    // Add keyboard shortcut to open webview DevTools (Cmd+Shift+I or Ctrl+Shift+I)
+    webContents.on('before-input-event', (event, input) => {
+      if (input.type === 'keyDown' && input.key === 'F12') {
+        webContents.openDevTools();
+      }
+      // Also support Cmd+Option+I (Mac) or Ctrl+Shift+I (Windows/Linux)
+      if (input.type === 'keyDown' && input.key === 'I' &&
+          ((input.meta && input.alt) || (input.control && input.shift))) {
+        webContents.openDevTools();
+      }
+    });
+
+    // Open webview DevTools in development mode automatically
+    if (process.env.NODE_ENV === 'development') {
+      console.log('Opening WhatsApp WebView DevTools...');
+      setTimeout(() => {
+        webContents.openDevTools();
+      }, 3000); // Wait 3 seconds for WhatsApp to load
+    }
+
+    // Intercept downloads from WhatsApp webview
+    webContents.session.on('will-download', (event, item, webContents) => {
+      const filename = item.getFilename();
+      console.log(`[Download Intercepted] File: ${filename}, Size: ${item.getTotalBytes()} bytes`);
+
+      // Prevent the default download dialog
+      event.preventDefault();
+
+      // Create a temporary path for the download
+      const tempPath = path.join(app.getPath('temp'), 'whatsapp-crm-downloads', filename);
+      const fs = require('fs');
+      const downloadDir = path.dirname(tempPath);
+
+      // Ensure download directory exists
+      if (!fs.existsSync(downloadDir)) {
+        fs.mkdirSync(downloadDir, { recursive: true });
+      }
+
+      // Set the save path
+      item.setSavePath(tempPath);
+
+      item.on('updated', (event, state) => {
+        if (state === 'progressing') {
+          if (item.isPaused()) {
+            console.log(`[Download] Paused: ${filename}`);
+          } else {
+            const percent = (item.getReceivedBytes() / item.getTotalBytes() * 100).toFixed(2);
+            console.log(`[Download] Progress: ${filename} - ${percent}%`);
+          }
+        }
+      });
+
+      item.once('done', (event, state) => {
+        if (state === 'completed') {
+          console.log(`[Download] Completed: ${filename}`);
+
+          // Read the file and convert to base64
+          fs.readFile(tempPath, (err, data) => {
+            if (err) {
+              console.error('[Download] Error reading file:', err);
+              return;
+            }
+
+            const base64 = data.toString('base64');
+            const fileSize = data.length;
+
+            console.log(`[Download] File converted to base64. Size: ${fileSize} bytes`);
+
+            // Send the file data to renderer or save to database
+            mainWindow.webContents.send('document-downloaded', {
+              filename,
+              fileSize,
+              base64,
+              mimeType: item.getMimeType(),
+              url: item.getURL()
+            });
+
+            // Optionally delete the temp file
+            fs.unlink(tempPath, (err) => {
+              if (err) console.error('[Download] Error deleting temp file:', err);
+            });
+          });
+        } else {
+          console.log(`[Download] Failed: ${filename} - ${state}`);
+        }
+      });
+    });
   });
 
   mainWindow.on('closed', () => {

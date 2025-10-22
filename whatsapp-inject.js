@@ -3,13 +3,66 @@
 
 const { ipcRenderer } = require('electron');
 
+// Declare global variable at the top of the file
+var whatsappCRM;
+
 class WhatsAppCRMIntegration {
   constructor() {
     this.currentContact = null;
     this.processedMessages = new Set(); // Track processed message IDs to avoid duplicates
+    this.verboseLogging = false; // Disable verbose logging by default
+
+    // Assign to all possible global scopes
+    whatsappCRM = this; // Module-level variable
+    console.log('After assigning whatsappCRM:', whatsappCRM !== undefined ? 'DEFINED' : 'UNDEFINED');
+
+    window.whatsappCRM = this;
+    console.log('After assigning window.whatsappCRM:', window.whatsappCRM !== undefined ? 'DEFINED' : 'UNDEFINED');
+
+    globalThis.whatsappCRM = this;
+    console.log('After assigning globalThis.whatsappCRM:', globalThis.whatsappCRM !== undefined ? 'DEFINED' : 'UNDEFINED');
+
+    this.constructor.instance = this; // Class static property
+    console.log('After assigning constructor.instance:', this.constructor.instance !== undefined ? 'DEFINED' : 'UNDEFINED');
+
+    console.log('Full verification:');
+    console.log('  - whatsappCRM type:', typeof whatsappCRM, 'has debugDatePills?', typeof whatsappCRM?.debugDatePills);
+    console.log('  - window.whatsappCRM type:', typeof window.whatsappCRM, 'has debugDatePills?', typeof window.whatsappCRM?.debugDatePills);
+    console.log('  - globalThis.whatsappCRM type:', typeof globalThis.whatsappCRM, 'has debugDatePills?', typeof globalThis.whatsappCRM?.debugDatePills);
+
+    // Inject into page context (bypass preload isolation)
+    this.injectIntoPageContext();
 
     // Initialize async operations
     this.init();
+  }
+
+  injectIntoPageContext() {
+    // Since CSP blocks script injection, we'll use Object.defineProperty which bypasses it
+    try {
+      // Define a non-configurable property that can't be deleted
+      Object.defineProperty(window, '_whatsappCRMBridge', {
+        value: {
+          debugDatePills: this.debugDatePills.bind(this),
+          extractDatePills: this.extractDatePills.bind(this),
+          getElementPosition: this.getElementPosition.bind(this),
+          extractDocuments: this.extractDocuments.bind(this),
+          triggerDocumentDownload: this.triggerDocumentDownload.bind(this),
+          downloadAllDocuments: this.downloadAllDocuments.bind(this),
+          setVerboseLogging: this.setVerboseLogging.bind(this)
+        },
+        writable: false,
+        configurable: false,
+        enumerable: true
+      });
+
+      console.log('✓ WhatsApp CRM Bridge available via window._whatsappCRMBridge');
+      console.log('✓ Try: window._whatsappCRMBridge.debugDatePills()');
+    } catch (error) {
+      console.error('Failed to inject bridge:', error);
+      // Fallback - just assign directly (might work in some contexts)
+      window._whatsappCRMBridge = this;
+    }
   }
 
   async init() {
@@ -20,8 +73,61 @@ class WhatsAppCRMIntegration {
     this.monitorActiveChat();
     this.monitorMessages();
     this.setupMessageSender();
+    this.setupIPCCommands();
 
-    console.log('WhatsApp CRM Integration initialized');
+    // Console identifier
+    window.CONTEXT = 'WHATSAPP_WEBVIEW';
+    console.log('✓ You are in the WHATSAPP WEBVIEW console');
+    console.log('✓ WhatsApp CRM Integration initialized');
+    console.log('✓ Access via: window.whatsappCRM');
+  }
+
+  setupIPCCommands() {
+    // Listen for commands from renderer
+    ipcRenderer.on('debug-date-pills', () => {
+      console.log('Received debug-date-pills command');
+      this.debugDatePills();
+    });
+
+    ipcRenderer.on('download-all-documents', () => {
+      console.log('Received download-all-documents command');
+      this.downloadAllDocuments();
+    });
+
+    ipcRenderer.on('debug-documents', () => {
+      console.log('Received debug-documents command');
+      this.debugDocuments();
+    });
+
+    ipcRenderer.on('extract-documents-from-message', (event, messageIndex) => {
+      console.log('Received extract-documents command for message', messageIndex);
+      const messages = document.querySelectorAll('[data-testid="msg-container"]');
+      if (messages[messageIndex]) {
+        const docs = this.extractDocuments(messages[messageIndex]);
+        console.log('Documents found:', docs);
+        ipcRenderer.send('documents-extracted', docs);
+      }
+    });
+
+    console.log('IPC commands set up');
+  }
+
+  debugDocuments() {
+    console.log('=== Document Extraction Debug ===');
+
+    const allMessages = document.querySelectorAll('[data-testid="msg-container"]');
+    console.log(`Found ${allMessages.length} total messages`);
+
+    let totalDocs = 0;
+    allMessages.forEach((msg, index) => {
+      const docs = this.extractDocuments(msg);
+      if (docs.length > 0) {
+        console.log(`Message ${index + 1}: Found ${docs.length} document(s)`, docs);
+        totalDocs += docs.length;
+      }
+    });
+
+    console.log(`=== Total: ${totalDocs} documents across all messages ===`);
   }
 
   waitForWhatsAppLoad() {
@@ -124,6 +230,42 @@ class WhatsAppCRMIntegration {
     }, 3000);
   }
 
+  // Enable/disable verbose logging
+  setVerboseLogging(enabled) {
+    this.verboseLogging = enabled;
+    console.log(`Verbose logging ${enabled ? 'enabled' : 'disabled'}`);
+  }
+
+  // Debug method to test date pill detection
+  debugDatePills() {
+    console.log('=== Date Pill Detection Debug ===');
+
+    // Test all strategies
+    const tabIndexDivs = document.querySelectorAll('div[tabindex="-1"]');
+    console.log(`Found ${tabIndexDivs.length} divs with tabindex="-1"`);
+
+    let matchCount = 0;
+    tabIndexDivs.forEach((div, i) => {
+      const text = div.textContent?.trim();
+      if (text && text.length < 50) {
+        const spans = div.querySelectorAll('span[dir="auto"]');
+        if (spans.length > 0) {
+          console.log(`Div ${i}: "${text}" (${spans.length} spans)`);
+          if (text.match(/day|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday/i)) {
+            console.log(`  ✓ MATCHES date pattern`);
+            matchCount++;
+          }
+        }
+      }
+    });
+
+    console.log(`Total matching date pills: ${matchCount}`);
+
+    // Now test the actual extraction
+    const pills = this.extractDatePills();
+    console.log(`extractDatePills() returned: ${pills.length} pills`, pills.map(p => p.dateText));
+  }
+
   async processNewMessages() {
     if (!this.currentContact) return;
 
@@ -135,7 +277,9 @@ class WhatsAppCRMIntegration {
       allMessages = document.querySelectorAll('.message-in, .message-out');
     }
 
-    console.log(`Found ${allMessages.length} message elements to process`);
+    if (this.verboseLogging) {
+      console.log(`Found ${allMessages.length} message elements to process`);
+    }
 
     // Extract date context from date pills
     const datePills = this.extractDatePills();
@@ -148,36 +292,50 @@ class WhatsAppCRMIntegration {
         if (messageData && !this.processedMessages.has(messageData.id)) {
           this.processedMessages.add(messageData.id);
 
-          // Log all messages for debugging
-          const logData = {
-            direction: messageData.direction,
-            text: messageData.text?.substring(0, 50),
-            humanTime: messageData.humanTime,
-            hasMedia: messageData.hasMedia,
-            imageCount: messageData.images.length,
-            hasAudio: messageData.hasAudio
-          };
-
-          // Add image preview if exists
-          if (messageData.images.length > 0) {
-            logData.images = messageData.images.map(img => ({
-              width: img.width,
-              height: img.height,
-              base64Preview: img.base64 ? img.base64.substring(0, 50) + '...' : 'N/A',
-              hasBase64: !!img.base64
-            }));
-          }
-
-          // Add audio info if exists
-          if (messageData.audio) {
-            logData.audio = {
-              duration: messageData.audio.duration,
-              hasSrc: !!messageData.audio.src,
-              note: messageData.audio.note || messageData.audio.error || 'Available'
+          // Only log if verbose logging is enabled
+          if (this.verboseLogging) {
+            // Log all messages for debugging
+            const logData = {
+              direction: messageData.direction,
+              text: messageData.text?.substring(0, 50),
+              humanTime: messageData.humanTime,
+              hasMedia: messageData.hasMedia,
+              imageCount: messageData.images.length,
+              hasAudio: messageData.hasAudio,
+              documentCount: messageData.documentCount
             };
-          }
 
-          console.log(`Message ${index + 1}/${allMessages.length}:`, JSON.stringify(logData, null, 2));
+            // Add image preview if exists
+            if (messageData.images.length > 0) {
+              logData.images = messageData.images.map(img => ({
+                width: img.width,
+                height: img.height,
+                base64Preview: img.base64 ? img.base64.substring(0, 50) + '...' : 'N/A',
+                hasBase64: !!img.base64
+              }));
+            }
+
+            // Add audio info if exists
+            if (messageData.audio) {
+              logData.audio = {
+                duration: messageData.audio.duration,
+                hasSrc: !!messageData.audio.src,
+                note: messageData.audio.note || messageData.audio.error || 'Available'
+              };
+            }
+
+            // Add document info if exists
+            if (messageData.documents.length > 0) {
+              logData.documents = messageData.documents.map(doc => ({
+                filename: doc.filename,
+                fileSize: doc.fileSize,
+                pageCount: doc.pageCount,
+                fileType: doc.fileType
+              }));
+            }
+
+            console.log(`Message ${index + 1}/${allMessages.length}:`, JSON.stringify(logData, null, 2));
+          }
 
           // Only send incoming messages to CRM
           if (messageData.direction === 'incoming') {
@@ -193,21 +351,76 @@ class WhatsAppCRMIntegration {
   extractDatePills() {
     // Extract all date separators in the conversation
     const datePills = [];
-    const dateElements = document.querySelectorAll('[data-testid="date-divider"]') ||
-                        document.querySelectorAll('.copyable-text[data-testid*="date"]');
+    const seen = new Set(); // Avoid duplicates
 
-    dateElements.forEach((elem) => {
-      const dateText = elem.textContent || elem.getAttribute('data-pre-plain-text');
-      if (dateText) {
-        datePills.push({
-          element: elem,
-          dateText,
-          position: this.getElementPosition(elem)
-        });
-      }
+    // Strategy 1: Look for divs with tabindex="-1" that contain date text
+    // These are the date divider elements between message groups
+    const dateContainers = document.querySelectorAll('div[tabindex="-1"]');
+    dateContainers.forEach((container) => {
+      // Check if this container only has short text (likely a date pill)
+      const containerText = container.textContent?.trim();
+      if (!containerText || containerText.length > 50) return; // Skip if too long or empty
+
+      const spans = container.querySelectorAll('span[dir="auto"]');
+      spans.forEach((span) => {
+        const text = span.textContent?.trim();
+        // Check if it looks like a date (short text, common date words)
+        if (text && text.length < 30 &&
+            (text.match(/day|today|yesterday|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\/\d{1,2}\/\d{2,4}/i))) {
+          // Avoid duplicate entries
+          if (!seen.has(text)) {
+            seen.add(text);
+            datePills.push({
+              element: container,
+              dateText: text,
+              position: this.getElementPosition(container)
+            });
+          }
+        }
+      });
     });
 
-    console.log(`Found ${datePills.length} date pills:`, datePills.map(d => d.dateText));
+    // Strategy 2: Look for common class patterns in date dividers
+    if (datePills.length === 0) {
+      const possibleDates = document.querySelectorAll('span[dir="auto"]');
+      possibleDates.forEach((span) => {
+        const text = span.textContent?.trim();
+        const parent = span.parentElement;
+
+        // Check if parent is a small container (date pills are usually compact)
+        if (text && text.length < 30 && parent &&
+            (text.match(/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|yesterday|\d{1,2}\/\d{1,2}\/\d{2,4})$/i))) {
+          if (!seen.has(text)) {
+            seen.add(text);
+            datePills.push({
+              element: parent.closest('div') || parent,
+              dateText: text,
+              position: this.getElementPosition(span)
+            });
+          }
+        }
+      });
+    }
+
+    // Strategy 3: Original selectors as fallback
+    if (datePills.length === 0) {
+      const dateElements = document.querySelectorAll('[data-testid="date-divider"]');
+      dateElements.forEach((elem) => {
+        const dateText = elem.textContent || elem.getAttribute('data-pre-plain-text');
+        if (dateText && !seen.has(dateText)) {
+          seen.add(dateText);
+          datePills.push({
+            element: elem,
+            dateText,
+            position: this.getElementPosition(elem)
+          });
+        }
+      });
+    }
+
+    if (this.verboseLogging) {
+      console.log(`Found ${datePills.length} date pills:`, datePills.map(d => d.dateText));
+    }
     return datePills;
   }
 
@@ -347,10 +560,12 @@ class WhatsAppCRMIntegration {
       // Extract audio
       const audioData = await this.extractAudio(messageElement);
 
+      // Extract documents
+      const documents = this.extractDocuments(messageElement);
+
       // Extract other media types
       const hasVideo = messageElement.querySelector('video') !== null;
-      const hasDocument = messageElement.querySelector('[data-testid="document-icon"]') !== null ||
-                         messageElement.querySelector('[data-icon="document"]') !== null;
+      const hasDocument = documents.length > 0;
 
       return {
         id: msgId,
@@ -364,6 +579,8 @@ class WhatsAppCRMIntegration {
         images,
         audio: audioData,
         hasAudio: audioData !== null,
+        documents,
+        documentCount: documents.length,
         hasVideo,
         hasDocument
       };
@@ -664,6 +881,324 @@ class WhatsAppCRMIntegration {
       downloaded: false,
       note: 'Audio extraction not currently supported'
     };
+  }
+
+  extractDocuments(messageElement) {
+    const documents = [];
+
+    // Strategy 1: Look for document-specific test IDs
+    const documentByTestId = messageElement.querySelectorAll('[data-testid="msg-document"]');
+
+    // Strategy 2: Look for document icons (multiple variations)
+    const documentIcons = messageElement.querySelectorAll('[data-testid="document-icon"], [data-icon="document"], [data-testid="msg-doc-icon"]');
+
+    // Strategy 3: Look for PDF icons or any file type icons
+    const pdfIcons = messageElement.querySelectorAll('svg[data-icon*="pdf"], svg[aria-label*="PDF"]');
+
+    // Strategy 4: Look for elements with "page" or "kB/MB" text (common in document metadata)
+    const possibleDocElements = [];
+    const spans = messageElement.querySelectorAll('span');
+    spans.forEach(span => {
+      const text = span.textContent || '';
+      // If it mentions pages and file size, it's likely a document
+      if (text.match(/\d+\s*page/) || text.match(/\d+\s*kB/) || text.match(/\d+\s*MB/)) {
+        possibleDocElements.push(span);
+      }
+    });
+
+    // Combine all strategies - find unique parent containers
+    const allIndicators = [...documentByTestId, ...documentIcons, ...pdfIcons, ...possibleDocElements];
+    const containers = new Set();
+
+    allIndicators.forEach(el => {
+      // Try to find the parent container (usually a div or button)
+      let container = el.closest('div[role="button"]') ||
+                     el.closest('div[tabindex]') ||
+                     el.closest('a') ||
+                     el.parentElement;
+
+      // Keep traversing up if we're still in a very small element
+      while (container && container.textContent.length < 10 && container.parentElement) {
+        container = container.parentElement;
+      }
+
+      if (container && container !== messageElement) {
+        containers.add(container);
+      }
+    });
+
+    if (this.verboseLogging) {
+      console.log(`Found ${containers.size} potential document containers in message`);
+    }
+
+    containers.forEach((container, index) => {
+      try {
+        const containerText = container.textContent || '';
+        if (this.verboseLogging) {
+          console.log(`Analyzing document container ${index}:`, containerText.substring(0, 100));
+        }
+
+        // Extract filename - try multiple strategies
+        let filename = null;
+
+        // Strategy 1: Look for title attribute on any child element
+        const titleElements = container.querySelectorAll('[title]');
+        for (const el of titleElements) {
+          if (el.title && !el.title.includes('Download') && el.title.match(/\.\w{2,4}$/)) {
+            filename = el.title;
+            if (this.verboseLogging) {
+              console.log(`Found filename via title attribute: ${filename}`);
+            }
+            break;
+          }
+        }
+
+        // Strategy 2: Look for aria-label with filename pattern
+        if (!filename) {
+          const ariaElements = container.querySelectorAll('[aria-label]');
+          for (const el of ariaElements) {
+            const ariaLabel = el.getAttribute('aria-label');
+            // Match patterns like "document.pdf" or "file.docx"
+            const match = ariaLabel.match(/([^\s,]+\.\w{2,5})/);
+            if (match) {
+              filename = match[1];
+              if (this.verboseLogging) {
+                console.log(`Found filename via aria-label: ${filename}`);
+              }
+              break;
+            }
+          }
+        }
+
+        // Strategy 3: Look through all text content for filename pattern
+        if (!filename) {
+          const allSpans = container.querySelectorAll('span');
+          for (const span of allSpans) {
+            const text = span.textContent || '';
+            // Match filenames (word characters, numbers, underscores, dots, then extension)
+            if (text.match(/^[\w\d_-]+\.\w{2,5}$/)) {
+              filename = text;
+              if (this.verboseLogging) {
+                console.log(`Found filename via span text: ${filename}`);
+              }
+              break;
+            }
+          }
+        }
+
+        // Strategy 4: Parse from container text directly
+        if (!filename) {
+          const lines = containerText.split('\n');
+          for (const line of lines) {
+            if (line.match(/\.\w{2,5}$/) && line.length < 100) {
+              filename = line.trim();
+              if (this.verboseLogging) {
+                console.log(`Found filename via container text: ${filename}`);
+              }
+              break;
+            }
+          }
+        }
+
+        // Extract file metadata
+        let fileSize = null;
+        let pageCount = null;
+        let fileType = null;
+
+        // Look for size indicators (like "140 kB", "1.2 MB")
+        const sizeMatch = containerText.match(/(\d+(?:\.\d+)?)\s*(kB|MB|GB)/i);
+        if (sizeMatch) {
+          fileSize = sizeMatch[0];
+        }
+
+        // Look for page count (like "1 page", "3 pages")
+        const pageMatch = containerText.match(/(\d+)\s*pages?/i);
+        if (pageMatch) {
+          pageCount = parseInt(pageMatch[1]);
+        }
+
+        // Look for file type indicator (PDF, DOCX, etc.)
+        const typeMatch = containerText.match(/\b(PDF|DOCX?|XLSX?|PPTX?|TXT|ZIP|RAR)\b/i);
+        if (typeMatch) {
+          fileType = typeMatch[1].toUpperCase();
+        }
+
+        // Extract file type from extension if we have filename
+        if (filename && !fileType) {
+          const extMatch = filename.match(/\.(\w+)$/);
+          if (extMatch) {
+            fileType = extMatch[1].toUpperCase();
+          }
+        }
+
+        // Only add if we found at least a filename OR significant metadata
+        if (filename || (fileSize && fileType)) {
+          // Try to find download link/button
+          let downloadUrl = null;
+          let downloadButton = null;
+
+          // Look for download button
+          downloadButton = container.querySelector('[data-testid="download-btn"]') ||
+                          container.querySelector('[aria-label*="Download"]') ||
+                          container.querySelector('a[href*="blob:"]') ||
+                          container.querySelector('[data-icon="download"]')?.closest('button');
+
+          // Look for any href that might be a blob or download URL
+          const links = container.querySelectorAll('a[href]');
+          for (const link of links) {
+            const href = link.getAttribute('href');
+            if (href && (href.startsWith('blob:') || href.includes('download'))) {
+              downloadUrl = href;
+              break;
+            }
+          }
+
+          const doc = {
+            index,
+            filename: filename || `Unknown.${fileType?.toLowerCase() || 'file'}`,
+            fileSize,
+            pageCount,
+            fileType,
+            downloadable: !!downloadButton || !!downloadUrl,
+            downloadUrl,
+            hasDownloadButton: !!downloadButton,
+            containerElement: container, // Store reference for potential download triggering
+            note: downloadUrl ? 'Document extractable via blob URL' :
+                  downloadButton ? 'Document can be downloaded via button click' :
+                  'Document metadata only - file extraction requires download trigger'
+          };
+
+          if (this.verboseLogging) {
+            console.log(`Extracted document:`, doc);
+          }
+          documents.push(doc);
+        } else if (this.verboseLogging) {
+          console.log(`Skipping container - insufficient data. Found: filename=${filename}, fileSize=${fileSize}, fileType=${fileType}`);
+        }
+      } catch (error) {
+        console.error('Error extracting document:', error);
+      }
+    });
+
+    if (this.verboseLogging) {
+      console.log(`Total documents extracted: ${documents.length}`);
+    }
+    return documents;
+  }
+
+  async attemptDocumentDownload(documentData) {
+    // Experimental: Try to download the actual document file
+    try {
+      // Strategy 1: If we have a blob URL, try to fetch it
+      if (documentData.downloadUrl && documentData.downloadUrl.startsWith('blob:')) {
+        console.log('Attempting to fetch blob URL:', documentData.downloadUrl);
+        const response = await fetch(documentData.downloadUrl);
+        const blob = await response.blob();
+        const arrayBuffer = await blob.arrayBuffer();
+        const base64 = this.arrayBufferToBase64(arrayBuffer);
+
+        return {
+          success: true,
+          filename: documentData.filename,
+          base64,
+          size: blob.size,
+          type: blob.type,
+          method: 'blob-fetch'
+        };
+      }
+
+      // Strategy 2: If we have a download button, simulate click and try to intercept
+      if (documentData.hasDownloadButton && documentData.containerElement) {
+        console.log('Attempting to trigger download button...');
+        const downloadBtn = documentData.containerElement.querySelector('[data-testid="download-btn"]') ||
+                           documentData.containerElement.querySelector('[aria-label*="Download"]');
+
+        if (downloadBtn) {
+          // This will trigger a download - we'd need to intercept it at the browser level
+          // For now, just report that it's possible
+          return {
+            success: false,
+            message: 'Download button found but file interception not implemented',
+            canTrigger: true,
+            filename: documentData.filename
+          };
+        }
+      }
+
+      return {
+        success: false,
+        message: 'No download method available',
+        filename: documentData.filename
+      };
+
+    } catch (error) {
+      console.error('Error attempting document download:', error);
+      return {
+        success: false,
+        error: error.message,
+        filename: documentData.filename
+      };
+    }
+  }
+
+  arrayBufferToBase64(buffer) {
+    let binary = '';
+    const bytes = new Uint8Array(buffer);
+    const len = bytes.byteLength;
+    for (let i = 0; i < len; i++) {
+      binary += String.fromCharCode(bytes[i]);
+    }
+    return btoa(binary);
+  }
+
+  triggerDocumentDownload(documentData) {
+    // Programmatically trigger download by clicking the download button
+    if (!documentData.containerElement) {
+      console.error('No container element available for download');
+      return false;
+    }
+
+    try {
+      // Find the download button
+      const downloadBtn = documentData.containerElement.querySelector('[title*="Download"]') ||
+                         documentData.containerElement.querySelector('[aria-label*="Download"]') ||
+                         documentData.containerElement.querySelector('button[data-testid*="download"]');
+
+      if (downloadBtn) {
+        console.log(`Triggering download for: ${documentData.filename}`);
+        downloadBtn.click();
+        return true;
+      } else {
+        // Try clicking the container itself
+        console.log(`No explicit download button found, trying container click for: ${documentData.filename}`);
+        documentData.containerElement.click();
+        return true;
+      }
+    } catch (error) {
+      console.error('Error triggering download:', error);
+      return false;
+    }
+  }
+
+  // Download all documents in current conversation
+  async downloadAllDocuments() {
+    const allMessages = document.querySelectorAll('[data-testid="msg-container"]');
+    const downloadedDocs = [];
+
+    for (const msgElement of allMessages) {
+      const documents = this.extractDocuments(msgElement);
+
+      for (const doc of documents) {
+        if (this.triggerDocumentDownload(doc)) {
+          downloadedDocs.push(doc.filename);
+          // Wait a bit between downloads to avoid overwhelming the system
+          await this.sleep(2000);
+        }
+      }
+    }
+
+    console.log(`Triggered downloads for ${downloadedDocs.length} documents:`, downloadedDocs);
+    return downloadedDocs;
   }
 }
 

@@ -2,6 +2,55 @@ let currentContact = null;
 let crmData = {};
 let isDirty = false;
 
+// Console identifier
+window.CONTEXT = 'MAIN_RENDERER';
+console.log('You are in the MAIN RENDERER console. To access WhatsApp, click inside the WhatsApp area and press F12');
+
+// Add button to open webview DevTools
+document.addEventListener('DOMContentLoaded', () => {
+  const webview = document.getElementById('whatsapp-webview');
+
+  const devtoolsBtn = document.getElementById('btn-devtools');
+  if (devtoolsBtn) {
+    devtoolsBtn.addEventListener('click', () => {
+      if (webview) {
+        webview.openDevTools();
+      }
+    });
+  }
+
+  // Debug date pills button - repurposed for document debugging
+  const debugPillsBtn = document.getElementById('btn-debug-pills');
+  if (debugPillsBtn) {
+    debugPillsBtn.textContent = 'Debug Documents';
+    debugPillsBtn.addEventListener('click', () => {
+      console.log('Debug Documents button clicked');
+      if (webview) {
+        // Send IPC message to webview
+        webview.send('debug-documents');
+        alert('Document debug command sent! Check the WebView console for output.');
+      } else {
+        alert('Webview not found!');
+      }
+    });
+  }
+
+  // Download all documents button
+  const downloadDocsBtn = document.getElementById('btn-download-docs');
+  if (downloadDocsBtn) {
+    downloadDocsBtn.addEventListener('click', () => {
+      console.log('Download All Docs button clicked');
+      if (webview) {
+        // Send IPC message to webview
+        webview.send('download-all-documents');
+        alert('Download command sent! Check the WebView console and main terminal for output.');
+      } else {
+        alert('Webview not found!');
+      }
+    });
+  }
+});
+
 // Listen for contact changes
 window.electronAPI.onMessage('update-crm-panel', (contactInfo) => {
   currentContact = contactInfo;
